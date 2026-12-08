@@ -9,7 +9,7 @@ Análise de dados econômicos do Brasil com Python.
 ## Já funciona
 - Gráficos do IPCA, da Selic e do dólar, com dados do Banco Central
 - Site interativo para escolher o indicador
-
+- Calculadora de juro real (equação de Fisher)
 ## Próximos passos
 - Simulador IS-LM
 - Explicações com IA
