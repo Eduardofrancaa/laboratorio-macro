@@ -15,3 +15,11 @@ dados["data"] = pd.to_datetime(dados["data"], format="%d/%m/%Y")
 
 st.line_chart(dados, x="data", y="valor")
 st.caption("Fonte: Banco Central (IPCA calculado pelo IBGE). Elaboração: Eduardo França")
+st.subheader("Juro real aproximado")
+
+selic_atual = st.number_input("Selic (% ao ano)", value=10.0)
+inflacao = st.number_input("Inflação em 12 meses (%)", value=4.0)
+
+juro_real = ((1 + selic_atual / 100) / (1 + inflacao / 100) - 1) * 100
+
+st.metric("Juro real", f"{juro_real:.2f}%")
