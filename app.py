@@ -13,7 +13,7 @@ url = f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{codigo}/dados?formato=jso
 dados = pd.read_json(url)
 dados["data"] = pd.to_datetime(dados["data"], format="%d/%m/%Y")
 
-st.line_chart(dados, x="data", y="valor")
+st.line_chart(dados, x="data", y="valor", x_label="Data", y_label=escolha)
 st.caption("Fonte: Banco Central (IPCA calculado pelo IBGE). Elaboração: Eduardo França")
 st.subheader("Juro real aproximado")
 
