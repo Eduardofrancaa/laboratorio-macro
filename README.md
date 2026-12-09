@@ -4,6 +4,8 @@ Site em Python que reúne indicadores da economia brasileira, simulações finan
 
 **Acesse:** https://laboratorio-macro-384zd9xc8travrfpxqecw8.streamlit.app/
 
+![Tela do Laboratório Macro](print.png)
+
 ## Funcionalidades
 - Cartões com Selic, IPCA de 12 meses, juro real e dólar
 - Gráficos de IPCA mensal e anual, meta Selic e dólar comercial, com zoom e escolha de período
@@ -17,7 +19,7 @@ Site em Python que reúne indicadores da economia brasileira, simulações finan
 3. O modelo Gemini recebe os dados e os trechos e escreve a resposta.
 
 ## Tecnologias
-Python, pandas, Streamlit, Altair, Google Gemini e yfinance
+Python, pandas, Streamlit, Altair, ECharts, Google Gemini e yfinance
 
 ## Fontes
 - Banco Central do Brasil: Selic, IPCA (calculado pelo IBGE) e atas do Copom
