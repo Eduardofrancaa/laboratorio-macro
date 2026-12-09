@@ -8,7 +8,7 @@ Site em Python para acompanhar e entender indicadores econômicos do Brasil.
 - Gráficos de IPCA, Selic e dólar comercial, com escolha de período
 - Calculadora de juro real (equação de Fisher)
 - Assistente de IA que responde com base nos dados enviados pelo código
-
+- Consulta à última ata do Copom, com citação dos trechos usados (RAG com busca por palavras-chave)
 ## Como funciona
 O Python busca os dados, faz os cálculos e envia um resumo ao modelo Gemini, que redige a resposta.
 
