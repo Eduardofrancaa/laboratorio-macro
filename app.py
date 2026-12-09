@@ -204,34 +204,75 @@ PERIODOS = {"1 ano": 1, "5 anos": 5, "10 anos": 10, "Histórico completo": None}
 
 
 def grafico_historico(dados, indicador):
-    mensal = indicador.startswith("IPCA")
-    dados = dados[["data", "valor"]]
-    dados = dados.copy()
-    numero = dados["valor"].apply(lambda v: f"{v:.2f}".replace(".", ","))
-    dados["texto"] = ("R$ " + numero) if indicador == DOLAR else (numero + "%")
-    dados["quando"] = dados["data"].dt.strftime("%m/%Y" if mensal else "%d/%m/%Y")
+    # Gráfico em ECharts: zoom com o mouse no computador e com dois dedos no celular
+    pontos = [[f"{d:%Y-%m-%d}", round(float(v), 2)] for d, v in zip(dados["data"], dados["valor"])]
+    config = json.dumps(
+        {
+            "pontos": pontos,
+            "nome": indicador,
+            "dolar": indicador == DOLAR,
+            "mensal": indicador.startswith("IPCA"),
+            "degrau": "Selic" in indicador,
+        }
+    )
+    return MODELO_GRAFICO.replace("__CONFIG__", config)
 
-    base = alt.Chart(dados).encode(
-        x=alt.X("data:T", title=None, axis=alt.Axis(format="%m/%Y", labelOverlap=True, labelSeparation=8)),
-        y=alt.Y(
-            "valor:Q", title=indicador, scale=alt.Scale(zero=False),
-            axis=alt.Axis(labelExpr="replace(format(datum.value, '~f'), '.', ',')"),
-        ),
-    )
-    linha = base.mark_line(
-        color="#1B4D89", strokeWidth=2,
-        interpolate="step-after" if "Selic" in indicador else "linear",
-    )
-    mouse = alt.selection_point(on="pointerover", nearest=True, fields=["data"], empty=False)
-    ponto = (
-        base.mark_circle(size=80, color="#1B4D89")
-        .encode(
-            opacity=alt.condition(mouse, alt.value(1), alt.value(0)),
-            tooltip=[alt.Tooltip("quando:N", title="Data"), alt.Tooltip("texto:N", title="Valor")],
-        )
-        .add_params(mouse)
-    )
-    return (linha + ponto).properties(height=360).interactive(bind_y=False)
+
+MODELO_GRAFICO = """
+<style>
+  body { margin: 0; font-family: Inter, sans-serif; }
+  #grafico { width: 100%; height: 360px; touch-action: pan-y; }
+  #voltar { display: block; margin-left: auto; padding: 5px 12px; font: inherit; font-size: 12px;
+            color: #1B4D89; background: #F1F5F9; border: 1px solid #E3E8EF; border-radius: 6px; cursor: pointer; }
+</style>
+<button id="voltar">Ver tudo</button>
+<div id="grafico"></div>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js"></script>
+<script>
+const c = __CONFIG__;
+const area = document.getElementById("grafico");
+if (typeof echarts === "undefined") {
+  area.textContent = "Não foi possível carregar o gráfico. Recarregue a página.";
+} else {
+  const grafico = echarts.init(area);
+  const numero = v => v.toFixed(2).replace(".", ",");
+  const valor = v => c.dolar ? "R$ " + numero(v) : numero(v) + "%";
+  const dois = n => String(n).padStart(2, "0");
+  const data = t => {
+    const d = new Date(t);
+    const mes = dois(d.getMonth() + 1) + "/" + d.getFullYear();
+    return c.mensal ? mes : dois(d.getDate()) + "/" + mes;
+  };
+  grafico.setOption({
+    animation: false,
+    grid: { left: 48, right: 16, top: 34, bottom: 36 },
+    title: { text: c.nome, textStyle: { fontSize: 12, color: "#5B6B82", fontWeight: 500 } },
+    tooltip: {
+      trigger: "axis", confine: true,
+      formatter: p => data(p[0].value[0]) + "<br><b>" + valor(p[0].value[1]) + "</b>"
+    },
+    xAxis: {
+      type: "time",
+      axisLabel: { hideOverlap: true, formatter: t => { const d = new Date(t); return dois(d.getMonth() + 1) + "/" + d.getFullYear(); } }
+    },
+    yAxis: { type: "value", scale: true, axisLabel: { formatter: v => String(+v.toFixed(2)).replace(".", ",") } },
+    dataZoom: [{ type: "inside", filterMode: "filter", zoomOnMouseWheel: true, moveOnMouseMove: true }],
+    series: [{
+      type: "line", showSymbol: false, step: c.degrau ? "end" : false,
+      lineStyle: { color: "#1B4D89", width: 2 }, itemStyle: { color: "#1B4D89" },
+      data: c.pontos.map(p => [p[0] + "T00:00:00", p[1]])
+    }]
+  });
+  const voltar = () => grafico.dispatchAction({ type: "dataZoom", start: 0, end: 100 });
+  grafico.getZr().on("dblclick", voltar);
+  document.getElementById("voltar").addEventListener("click", voltar);
+  window.addEventListener("resize", () => grafico.resize());
+  // Impede que o gesto de pinça amplie a página inteira
+  area.addEventListener("touchmove", e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+  document.addEventListener("gesturestart", e => e.preventDefault());
+}
+</script>
+"""
 
 
 def ipca_por_ano(mensal):
@@ -349,22 +390,13 @@ with aba_graficos:
                 dados = dados[dados["data"] >= pd.Timestamp(date.today() - timedelta(days=365 * anos))]
         except Exception:
             st.error("Não consegui buscar o histórico agora. Tente novamente em instantes.")
-        if dados is not None and len(dados) > 1:
-            # Controle de datas: funciona como zoom também no celular
-            primeiro, ultimo_dia = dados["data"].iloc[0].date(), dados["data"].iloc[-1].date()
-            inicio, fim = st.slider(
-                "Arraste as pontas para ampliar um intervalo",
-                min_value=primeiro, max_value=ultimo_dia, value=(primeiro, ultimo_dia),
-                format="DD/MM/YYYY", key=f"intervalo-{escolha}-{periodo}",
-            )
-            dados = dados[dados["data"].between(pd.Timestamp(inicio), pd.Timestamp(fim))]
         if dados is not None and not dados.empty:
-            st.altair_chart(grafico_historico(dados, escolha), width="stretch")
+            st.iframe(grafico_historico(dados, escolha), height=400)
             st.caption(
                 f"De {dados['data'].iloc[0]:%m/%Y} a {dados['data'].iloc[-1]:%m/%Y}. "
-                "Passe o mouse sobre a linha para ver cada valor."
+                "Toque ou passe o mouse sobre a linha para ver cada valor."
             )
-        st.caption("No computador, você também pode rolar o mouse sobre o gráfico (clique duas vezes para voltar).")
+        st.caption("Para ampliar: role o mouse no computador ou use dois dedos no celular. Use o botão Ver tudo para voltar.")
 
 with aba_juro:
     st.write("Simule cenários alterando os valores abaixo.")
