@@ -42,6 +42,9 @@ def historico_dolar():
     dados = pd.DataFrame(
         {"data": historico.index.tz_localize(None).normalize(), "valor": historico["Close"].values}
     )
+    # O Yahoo usa o horário de Londres: descarta datas que ainda não chegaram no Brasil
+    hoje_brasil = pd.Timestamp.now(tz="America/Sao_Paulo").tz_localize(None).normalize()
+    dados = dados[dados["data"] <= hoje_brasil]
     return dados.dropna().drop_duplicates("data", keep="last").sort_values("data")
 
 
