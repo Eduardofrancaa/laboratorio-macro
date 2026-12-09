@@ -42,3 +42,38 @@ inflacao = st.number_input("IPCA acumulado em 12 meses (%)", value=ipca_12m)
 st.metric("Juro real", f"{calcular_juro_real(selic, inflacao):.2f}%")
 
 st.caption("Fonte: Banco Central (IPCA calculado pelo IBGE). Elaboração: Eduardo França")
+# Assistente de IA
+from google import genai
+from google.genai import types
+
+st.subheader("Pergunte ao assistente")
+st.caption("Conteúdo educativo, não é recomendação de investimento. A IA pode errar. Não informe dados pessoais.")
+
+with st.form("assistente"):
+    pergunta = st.text_input("Sua pergunta sobre Selic, IPCA, dólar ou juro real", max_chars=300)
+    enviar = st.form_submit_button("Perguntar")
+
+if enviar and pergunta:
+    try:
+        dolar = buscar_serie(1).iloc[-1]
+        contexto = f"""
+        Meta Selic: {selic_hoje}% ao ano.
+        IPCA acumulado em 12 meses (último disponível): {ipca_12m}%.
+        Juro real calculado: {calcular_juro_real(selic_hoje, ipca_12m):.2f}%.
+        Dólar venda: R$ {dolar["valor"]} em {dolar["data"]:%d/%m/%Y}.
+        """
+        instrucoes = (
+            "Você é um assistente de educação econômica. Responda em português simples e curto. "
+            "Para números, use somente os dados fornecidos. Se não souber, diga que não sabe. "
+            "Não recomende investimentos. Dados: " + contexto
+        )
+        cliente = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
+        with st.spinner("Pensando..."):
+            resposta = cliente.models.generate_content(
+                model="gemini-3.8-flash",
+                contents=pergunta,
+                config=types.GenerateContentConfig(system_instruction=instrucoes),
+            )
+        st.write(resposta.text)
+    except Exception:
+        st.error("O assistente não conseguiu responder agora. Tente novamente em instantes.")
