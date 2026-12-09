@@ -93,104 +93,134 @@ def calcular_juro_real(selic, inflacao):
     return ((1 + selic / 100) / (1 + inflacao / 100) - 1) * 100
 
 
-# Indicadores
-st.title("Laboratório Macro")
+# Interface
+st.set_page_config(page_title="Laboratório Macro", page_icon="📊", layout="centered")
+
+
+def br(numero):
+    return f"{numero:.2f}".replace(".", ",")
+
+
+st.title("📊 Laboratório Macro")
+st.write("Indicadores da economia brasileira explicados de forma simples.")
+
+try:
+    selic_hoje = float(buscar_serie(432)["valor"].iloc[-1])
+    ipca_12m = float(buscar_serie(13522)["valor"].iloc[-1])
+except Exception:
+    st.error("Não consegui buscar os dados no Banco Central. Tente novamente em instantes.")
+    st.stop()
 
 dados_dolar = None
 texto_dolar = "Cotação do dólar comercial indisponível no momento."
+card_dolar, data_dolar = "Indisponível", ""
 
 try:
     dados_dolar = historico_dolar()
     valor_dolar = float(dados_dolar["valor"].iloc[-1])
     dia_dolar = dados_dolar["data"].iloc[-1]
-    st.metric("Dólar comercial", f"R$ {valor_dolar:.2f}")
-    st.caption(f"Cotação mais recente disponível, de {dia_dolar:%d/%m/%Y}. Fonte: Yahoo Finance")
+    card_dolar, data_dolar = f"R$ {br(valor_dolar)}", f" Dólar de {dia_dolar:%d/%m/%Y}."
     por_ano = dados_dolar.groupby(dados_dolar["data"].dt.year)["valor"].last().round(2).to_dict()
     texto_dolar = (
         f"Dólar comercial: R$ {valor_dolar:.2f} em {dia_dolar:%d/%m/%Y}. "
         f"No fim de cada ano (no ano atual, o mais recente): {por_ano}."
     )
 except Exception as erro:
-    dados_dolar = None
     st.warning(f"Dólar comercial indisponível no momento. Motivo: {erro}")
 
-escolha = st.selectbox("Escolha o indicador", OPCOES)
-anos = st.radio("Período do gráfico (anos)", [1, 3, 5], index=2, horizontal=True)
+colunas = st.columns(4)
+cartoes = [
+    ("Selic (ao ano)", f"{br(selic_hoje)}%"),
+    ("IPCA 12 meses", f"{br(ipca_12m)}%"),
+    ("Juro real", f"{br(calcular_juro_real(selic_hoje, ipca_12m))}%"),
+    ("Dólar", card_dolar),
+]
+for coluna, (nome, valor) in zip(colunas, cartoes):
+    with coluna.container(border=True):
+        st.metric(nome, valor)
+st.caption("Valores mais recentes disponíveis." + data_dolar)
 
-try:
-    selic_hoje = float(buscar_serie(432)["valor"].iloc[-1])
-    ipca_12m = float(buscar_serie(13522)["valor"].iloc[-1])
-    if escolha != DOLAR:
-        dados = buscar_serie(CODIGOS[escolha], anos)
-    elif dados_dolar is not None:
-        corte = pd.Timestamp(date.today() - timedelta(days=365 * anos))
-        dados = dados_dolar[dados_dolar["data"] >= corte]
-    else:
-        dados = None
-except Exception:
-    st.error("Não consegui buscar os dados no Banco Central. Tente novamente em instantes.")
-    st.stop()
-
-if dados is not None:
-    st.line_chart(dados, x="data", y="valor", x_label="Data", y_label=escolha)
-
-# Juro real
-st.subheader("Juro real aproximado")
-selic = st.number_input("Selic (% ao ano)", value=selic_hoje)
-inflacao = st.number_input("IPCA acumulado em 12 meses (%)", value=ipca_12m)
-st.metric("Juro real", f"{calcular_juro_real(selic, inflacao):.2f}%")
-
-st.caption(
-    "Fontes: Banco Central (Selic e IPCA, este calculado pelo IBGE) e Yahoo Finance (dólar). "
-    "Elaboração: Eduardo França"
+aba_graficos, aba_juro, aba_assistente, aba_sobre = st.tabs(
+    ["📈 Gráficos", "🧮 Juro real", "🤖 Assistente", "ℹ️ Sobre"]
 )
 
-# Assistente de IA
-st.subheader("Pergunte ao assistente")
-st.caption("Conteúdo educativo, não é recomendação de investimento. A IA pode errar. Não informe dados pessoais.")
-
-with st.form("assistente"):
-    pergunta = st.text_input("Sua pergunta sobre Selic, IPCA, dólar, juro real ou a última ata do Copom", max_chars=300)
-    enviar = st.form_submit_button("Perguntar")
-
-if enviar and pergunta:
-    trechos_usados = []
-    texto_ata = "Ata do Copom indisponível no momento."
+with aba_graficos:
+    escolha = st.selectbox("Escolha o indicador", OPCOES)
+    anos = st.radio("Período do gráfico (anos)", [1, 3, 5], index=2, horizontal=True)
+    dados = None
     try:
-        numero_ata, todos_trechos = ultima_ata()
-        trechos_usados = buscar_trechos(pergunta, todos_trechos)
-        texto_ata = f"Trechos da ata da reunião {numero_ata} do Copom:\n" + "\n".join(
-            f"[{n}] {trecho}" for n, trecho in trechos_usados
-        )
-    except Exception as erro:
-        st.warning(f"Não consegui ler a ata do Copom. Motivo: {erro}")
-
-    try:
-        contexto = f"""
-        Meta Selic: {selic_hoje}% ao ano.
-        Meta Selic no fim de cada ano (no ano atual, a mais recente): {historico_selic()}.
-        IPCA acumulado em 12 meses (último disponível): {ipca_12m}%.
-        Juro real calculado: {calcular_juro_real(selic_hoje, ipca_12m):.2f}%.
-        {texto_dolar}
-        """
-        instrucoes = (
-            "Você é um assistente de educação econômica. Responda em português simples e curto. "
-            "Para números, use somente os dados fornecidos. Se não souber, diga que não sabe. "
-            "Não recomende investimentos. "
-            "Ao explicar decisões do Copom, use somente os trechos da ata e cite o número, como [3]. "
-            "Se os trechos não responderem, diga isso. Dados: " + contexto + texto_ata
-        )
-        cliente = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
-        with st.spinner("Pensando..."):
-            resposta = cliente.models.generate_content(
-                model="gemini-3.5-flash-lite",
-                contents=pergunta,
-                config=types.GenerateContentConfig(system_instruction=instrucoes),
-            )
-        st.write(resposta.text.replace("$", "\\$"))
-        if trechos_usados:
-            with st.expander(f"Ver trechos consultados da ata {numero_ata}"):
-                for n, trecho in trechos_usados:
-                    st.write(f"[{n}] {trecho}".replace("$", "\\$"))
+        if escolha != DOLAR:
+            dados = buscar_serie(CODIGOS[escolha], anos)
+        elif dados_dolar is not None:
+            corte = pd.Timestamp(date.today() - timedelta(days=365 * anos))
+            dados = dados_dolar[dados_dolar["data"] >= corte]
     except Exception:
-        st.error("O assistente não conseguiu responder agora. Tente novamente em instantes.")
+        st.error("Não consegui buscar o histórico agora. Tente novamente em instantes.")
+    if dados is not None:
+        st.line_chart(dados, x="data", y="valor", x_label="Data", y_label=escolha)
+
+with aba_juro:
+    st.write("Simule cenários alterando os valores abaixo.")
+    esquerda, direita = st.columns(2)
+    selic = esquerda.number_input("Selic (% ao ano)", value=selic_hoje)
+    inflacao = direita.number_input("IPCA em 12 meses (%)", value=ipca_12m)
+    st.metric("Juro real", f"{br(calcular_juro_real(selic, inflacao))}%")
+    st.caption("Equação de Fisher, usando a inflação passada (aproximação ex-post).")
+
+# Assistente de IA
+with aba_assistente:
+    st.subheader("Pergunte ao assistente")
+    st.caption("Conteúdo educativo, não é recomendação de investimento. A IA pode errar. Não informe dados pessoais.")
+
+    with st.form("assistente"):
+        pergunta = st.text_input("Sua pergunta sobre Selic, IPCA, dólar, juro real ou a última ata do Copom", max_chars=300)
+        enviar = st.form_submit_button("Perguntar")
+
+    if enviar and pergunta:
+        trechos_usados = []
+        texto_ata = "Ata do Copom indisponível no momento."
+        try:
+            numero_ata, todos_trechos = ultima_ata()
+            trechos_usados = buscar_trechos(pergunta, todos_trechos)
+            texto_ata = f"Trechos da ata da reunião {numero_ata} do Copom:\n" + "\n".join(
+                f"[{n}] {trecho}" for n, trecho in trechos_usados
+            )
+        except Exception as erro:
+            st.warning(f"Não consegui ler a ata do Copom. Motivo: {erro}")
+
+        try:
+            contexto = f"""
+            Meta Selic: {selic_hoje}% ao ano.
+            Meta Selic no fim de cada ano (no ano atual, a mais recente): {historico_selic()}.
+            IPCA acumulado em 12 meses (último disponível): {ipca_12m}%.
+            Juro real calculado: {calcular_juro_real(selic_hoje, ipca_12m):.2f}%.
+            {texto_dolar}
+            """
+            instrucoes = (
+                "Você é um assistente de educação econômica. Responda em português simples e curto. "
+                "Para números, use somente os dados fornecidos. Se não souber, diga que não sabe. "
+                "Não recomende investimentos. "
+                "Ao explicar decisões do Copom, use somente os trechos da ata e cite o número, como [3]. "
+                "Se os trechos não responderem, diga isso. Dados: " + contexto + texto_ata
+            )
+            cliente = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
+            with st.spinner("Pensando..."):
+                resposta = cliente.models.generate_content(
+                    model="gemini-3.5-flash-lite",
+                    contents=pergunta,
+                    config=types.GenerateContentConfig(system_instruction=instrucoes),
+                )
+            st.write(resposta.text.replace("$", "\\$"))
+            if trechos_usados:
+                with st.expander(f"Ver trechos consultados da ata {numero_ata}"):
+                    for n, trecho in trechos_usados:
+                        st.write(f"[{n}] {trecho}".replace("$", "\\$"))
+        except Exception:
+            st.error("O assistente não conseguiu responder agora. Tente novamente em instantes.")
+
+with aba_sobre:
+    st.subheader("Sobre o projeto")
+    st.write("Projeto de portfólio em Python que une dados econômicos e inteligência artificial.")
+    st.write("**Fontes:** Banco Central (Selic, IPCA calculado pelo IBGE e atas do Copom) e Yahoo Finance (dólar).")
+    st.write("**Autor:** Eduardo França, estudante de Ciências Econômicas na UFF. Desenvolvido com apoio de IA.")
+    st.write("**Limitações:** conteúdo educativo, sem recomendação de investimento. A IA pode errar.")
