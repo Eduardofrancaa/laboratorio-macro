@@ -93,6 +93,16 @@ def calcular_juro_real(selic, inflacao):
     return ((1 + selic / 100) / (1 + inflacao / 100) - 1) * 100
 
 
+def simular_meta(inicial, aporte, taxa_real_anual, meta, limite_meses=600):
+    # Valores em dinheiro de hoje: a taxa usada já desconta a inflação
+    taxa_mensal = (1 + taxa_real_anual / 100) ** (1 / 12) - 1
+    saldos = [inicial]
+    while saldos[-1] < meta and len(saldos) <= limite_meses:
+        saldos.append(saldos[-1] * (1 + taxa_mensal) + aporte)
+    meses = len(saldos) - 1 if saldos[-1] >= meta else None
+    return meses, saldos
+
+
 # Interface
 st.set_page_config(page_title="Laboratório Macro", page_icon="📊", layout="centered")
 
@@ -140,8 +150,8 @@ for coluna, (nome, valor) in zip(colunas, cartoes):
         st.metric(nome, valor)
 st.caption("Valores mais recentes disponíveis." + data_dolar)
 
-aba_graficos, aba_juro, aba_assistente, aba_sobre = st.tabs(
-    ["📈 Gráficos", "🧮 Juro real", "🤖 Assistente", "ℹ️ Sobre"]
+aba_graficos, aba_juro, aba_plano, aba_assistente, aba_sobre = st.tabs(
+    ["📈 Gráficos", "🧮 Juro real", "💰 Meu planejamento", "🤖 Assistente", "ℹ️ Sobre"]
 )
 
 with aba_graficos:
@@ -166,6 +176,46 @@ with aba_juro:
     inflacao = direita.number_input("IPCA em 12 meses (%)", value=ipca_12m)
     st.metric("Juro real", f"{br(calcular_juro_real(selic, inflacao))}%")
     st.caption("Equação de Fisher, usando a inflação passada (aproximação ex-post).")
+
+# Meu planejamento
+with aba_plano:
+    st.write("Simule seu planejamento. Os valores iniciais são exemplos.")
+    st.caption("Este projeto não salva o que você digita nem envia esses valores para a IA.")
+    col1, col2 = st.columns(2)
+    renda = col1.number_input("Renda mensal (R$)", min_value=0.0, value=3000.0, step=100.0)
+    gastos = col2.number_input("Gastos mensais (R$)", min_value=0.0, value=2000.0, step=100.0)
+    guardado = col1.number_input("Já tenho guardado (R$)", min_value=0.0, value=1000.0, step=100.0)
+    meta = col2.number_input("Minha meta (R$)", min_value=0.0, value=10000.0, step=500.0)
+    rendimento = col1.number_input("Rendimento esperado (% ao ano)", min_value=0.0, value=selic_hoje)
+    inflacao_esperada = col2.number_input("Inflação esperada (% ao ano)", min_value=0.0, value=ipca_12m)
+
+    sobra = renda - gastos
+    ganho_real = calcular_juro_real(rendimento, inflacao_esperada)
+
+    res1, res2, res3 = st.columns(3)
+    res1.metric("Sobra por mês", f"R$ {br(sobra)}")
+    res2.metric("Reserva cobre", f"{guardado / gastos:.1f} meses".replace(".", ",") if gastos > 0 else "-")
+    res3.metric("Ganho real ao ano", f"{br(ganho_real)}%")
+
+    if sobra < 0:
+        st.warning("Os gastos estão maiores que a renda. A simulação considera que a diferença sai do que está guardado.")
+
+    meses, saldos = simular_meta(guardado, sobra, ganho_real, meta)
+    if sobra < 0 and guardado < meta:
+        st.info("Com gastos acima da renda, a meta não é projetada. Reveja os gastos primeiro.")
+    elif meses is None:
+        st.info("Com esses valores, a meta não é alcançada em 50 anos.")
+    else:
+        anos_meta = f"{meses / 12:.1f}".replace(".", ",")
+        st.success(f"Meta alcançada em {meses} meses (cerca de {anos_meta} anos).")
+        if meses > 0:
+            evolucao = pd.DataFrame({"Mês": range(len(saldos)), "Patrimônio": saldos})
+            st.line_chart(evolucao, x="Mês", y="Patrimônio", y_label="R$ de hoje")
+
+    st.caption(
+        "Simulação educativa em valores de hoje, supondo taxas constantes e aportes corrigidos pela inflação. "
+        "Não considera impostos nem taxas e não é recomendação de investimento."
+    )
 
 # Assistente de IA
 with aba_assistente:
