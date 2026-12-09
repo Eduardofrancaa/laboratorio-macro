@@ -123,15 +123,21 @@ def grafico_meta(saldos):
     evolucao = pd.DataFrame({"Mês": range(len(saldos)), "Patrimônio": saldos})
     evolucao["Valor"] = evolucao["Patrimônio"].apply(reais)
     eixo_reais = alt.Axis(labelExpr="'R$ ' + replace(format(datum.value, ',.0f'), /,/g, '.')")
-    return (
-        alt.Chart(evolucao)
-        .mark_line(point=True)
+    base = alt.Chart(evolucao).encode(
+        x=alt.X("Mês:Q", title="Meses a partir de hoje", axis=alt.Axis(tickMinStep=1, format="d")),
+        y=alt.Y("Patrimônio:Q", title="Quanto você teria", axis=eixo_reais, scale=alt.Scale(zero=True)),
+    )
+    # Linha contínua; o ponto só aparece onde o mouse está
+    mouse = alt.selection_point(on="pointerover", nearest=True, fields=["Mês"], empty=False)
+    ponto = (
+        base.mark_circle(size=90)
         .encode(
-            x=alt.X("Mês:Q", title="Meses a partir de hoje", axis=alt.Axis(tickMinStep=1, format="d")),
-            y=alt.Y("Patrimônio:Q", title="Quanto você teria", axis=eixo_reais, scale=alt.Scale(zero=True)),
+            opacity=alt.condition(mouse, alt.value(1), alt.value(0)),
             tooltip=[alt.Tooltip("Mês:Q", title="Mês"), alt.Tooltip("Valor:N", title="Você teria")],
         )
+        .add_params(mouse)
     )
+    return base.mark_line() + ponto
 
 
 # Interface
@@ -230,7 +236,7 @@ with aba_plano:
     guardado = col3.number_input("Quanto você já tem guardado (R$)", min_value=0.0, value=1000.0, step=100.0)
     meta = col4.number_input("Quanto você quer juntar (R$)", min_value=0.0, value=10000.0, step=500.0)
 
-    investe = st.checkbox("📈 Meu dinheiro vai ficar investido (contar o rendimento)", value=False)
+    investe = st.checkbox("📈 Meu dinheiro vai ficar investido (contar o rendimento)", value=True)
     if investe:
         col5, col6 = st.columns(2)
         rendimento = col5.number_input(
