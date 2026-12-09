@@ -21,7 +21,7 @@ Banco Central (Selic e IPCA, este calculado pelo IBGE) e Yahoo Finance (dólar)
 ## Limitações
 - O yfinance não é oficial, e o dólar pode diferir de outras fontes.
 - A IA pode errar. Conteúdo educativo, sem recomendação de investimento.
-
+- A busca de trechos é simples e pode deixar de fora partes importantes da ata.
 ## Autor
 Eduardo França, estudante de Ciências Econômicas na UFF.
 Projeto desenvolvido com apoio de IA.
