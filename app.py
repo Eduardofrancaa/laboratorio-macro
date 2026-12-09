@@ -33,6 +33,22 @@ def buscar_serie(codigo, anos=1):
     return consultar_bc(codigo, hoje - timedelta(days=365 * anos), hoje)
 
 
+# Início do histórico completo. O IPCA começa em 1995 para a hiperinflação não achatar o gráfico
+INICIOS = {433: date(1995, 1, 1), 432: date(1999, 3, 5)}
+
+
+@st.cache_data(ttl=3600)
+def serie_completa(codigo):
+    hoje = date.today()
+    inicio = INICIOS[codigo]
+    partes = []
+    while inicio <= hoje:
+        fim = min(date(inicio.year + 9, 12, 31), hoje)
+        partes.append(consultar_bc(codigo, inicio, fim))
+        inicio = date(fim.year + 1, 1, 1)
+    return pd.concat(partes).drop_duplicates("data").sort_values("data")
+
+
 @st.cache_data(ttl=3600)
 def historico_selic():
     hoje = date.today()
@@ -42,7 +58,7 @@ def historico_selic():
 
 @st.cache_data(ttl=900)
 def historico_dolar():
-    historico = yf.Ticker("BRL=X").history(period="5y")
+    historico = yf.Ticker("BRL=X").history(period="max")
     if historico.empty:
         raise ValueError("o Yahoo Finance não retornou dados")
     dados = pd.DataFrame(
@@ -183,6 +199,43 @@ footer { visibility: hidden; }
 """
 
 
+PERIODOS = {"1 ano": 1, "5 anos": 5, "10 anos": 10, "Histórico completo": None}
+
+
+def grafico_historico(dados, indicador):
+    mensal = indicador.startswith("IPCA")
+    dados = dados[["data", "valor"]]
+    if len(dados) > 1500:  # séries diárias longas: um ponto por semana
+        dados = dados.groupby(dados["data"].dt.to_period("W")).tail(1)
+    dados = dados.copy()
+    numero = dados["valor"].apply(lambda v: f"{v:.2f}".replace(".", ","))
+    dados["texto"] = ("R$ " + numero) if indicador == DOLAR else (numero + "%")
+    dados["quando"] = dados["data"].dt.strftime("%m/%Y" if mensal else "%d/%m/%Y")
+
+    curta = (dados["data"].iloc[-1] - dados["data"].iloc[0]).days <= 800
+    base = alt.Chart(dados).encode(
+        x=alt.X("data:T", title=None, axis=alt.Axis(format="%m/%Y" if curta else "%Y", labelOverlap=True)),
+        y=alt.Y(
+            "valor:Q", title=indicador, scale=alt.Scale(zero=False),
+            axis=alt.Axis(labelExpr="replace(format(datum.value, '~f'), '.', ',')"),
+        ),
+    )
+    linha = base.mark_line(
+        color="#1B4D89", strokeWidth=2,
+        interpolate="step-after" if "Selic" in indicador else "linear",
+    )
+    mouse = alt.selection_point(on="pointerover", nearest=True, fields=["data"], empty=False)
+    ponto = (
+        base.mark_circle(size=80, color="#1B4D89")
+        .encode(
+            opacity=alt.condition(mouse, alt.value(1), alt.value(0)),
+            tooltip=[alt.Tooltip("quando:N", title="Data"), alt.Tooltip("texto:N", title="Valor")],
+        )
+        .add_params(mouse)
+    )
+    return (linha + ponto).properties(height=360)
+
+
 # Interface
 st.set_page_config(page_title="Laboratório Macro", layout="centered")
 st.markdown(ESTILO, unsafe_allow_html=True)
@@ -218,7 +271,7 @@ try:
     valor_dolar = float(dados_dolar["valor"].iloc[-1])
     dia_dolar = dados_dolar["data"].iloc[-1]
     card_dolar, data_dolar = f"R$ {br(valor_dolar)}", f" Dólar de {dia_dolar:%d/%m/%Y}."
-    por_ano = dados_dolar.groupby(dados_dolar["data"].dt.year)["valor"].last().round(2).to_dict()
+    por_ano = dados_dolar.groupby(dados_dolar["data"].dt.year)["valor"].last().tail(6).round(2).to_dict()
     texto_dolar = (
         f"Dólar comercial: R$ {valor_dolar:.2f} em {dia_dolar:%d/%m/%Y}. "
         f"No fim de cada ano (no ano atual, o mais recente): {por_ano}."
@@ -244,18 +297,24 @@ aba_graficos, aba_juro, aba_plano, aba_assistente, aba_sobre = st.tabs(
 
 with aba_graficos:
     escolha = st.selectbox("Escolha o indicador", OPCOES)
-    anos = st.radio("Período do gráfico (anos)", [1, 3, 5], index=2, horizontal=True)
+    periodo = st.radio("Período do gráfico", list(PERIODOS), index=3, horizontal=True)
+    anos = PERIODOS[periodo]
     dados = None
     try:
-        if escolha != DOLAR:
-            dados = buscar_serie(CODIGOS[escolha], anos)
-        elif dados_dolar is not None:
-            corte = pd.Timestamp(date.today() - timedelta(days=365 * anos))
-            dados = dados_dolar[dados_dolar["data"] >= corte]
+        if escolha == DOLAR:
+            dados = dados_dolar
+        else:
+            dados = serie_completa(CODIGOS[escolha])
+        if dados is not None and anos:
+            dados = dados[dados["data"] >= pd.Timestamp(date.today() - timedelta(days=365 * anos))]
     except Exception:
         st.error("Não consegui buscar o histórico agora. Tente novamente em instantes.")
-    if dados is not None:
-        st.line_chart(dados, x="data", y="valor", x_label="Data", y_label=escolha, color="#1B4D89")
+    if dados is not None and not dados.empty:
+        st.altair_chart(grafico_historico(dados, escolha), width="stretch")
+        st.caption(
+            f"De {dados['data'].iloc[0]:%m/%Y} a {dados['data'].iloc[-1]:%m/%Y}. "
+            "Passe o mouse sobre a linha para ver cada valor."
+        )
 
 with aba_juro:
     st.write("Simule cenários alterando os valores abaixo.")
