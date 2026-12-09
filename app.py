@@ -19,9 +19,9 @@ def consultar_bc(codigo, inicio, fim):
 
 
 @st.cache_data(ttl=3600)
-def buscar_serie(codigo):
+def buscar_serie(codigo, anos=1):
     hoje = date.today()
-    return consultar_bc(codigo, hoje - timedelta(days=365), hoje)
+    return consultar_bc(codigo, hoje - timedelta(days=365 * anos), hoje)
 
 
 @st.cache_data(ttl=3600)
@@ -38,9 +38,10 @@ def calcular_juro_real(selic, inflacao):
 # Indicadores
 st.title("Laboratório Macro")
 escolha = st.selectbox("Escolha o indicador", list(SERIES))
-
+anos = st.radio("Período do gráfico (anos)", [1, 3, 5], index=2, horizontal=True)
 try:
-    dados = buscar_serie(SERIES[escolha])
+   try:
+    dados = buscar_serie(SERIES[escolha], anos)
     selic_hoje = float(buscar_serie(432)["valor"].iloc[-1])
     ipca_12m = float(buscar_serie(13522)["valor"].iloc[-1])
 except Exception:
