@@ -1,4 +1,9 @@
+import html
+import json
+import re
+import unicodedata
 from datetime import date, timedelta
+from urllib.request import Request, urlopen
 
 import pandas as pd
 import streamlit as st
@@ -46,6 +51,42 @@ def historico_dolar():
     hoje_brasil = pd.Timestamp.now(tz="America/Sao_Paulo").tz_localize(None).normalize()
     dados.loc[dados["data"] > hoje_brasil, "data"] = hoje_brasil
     return dados.dropna().drop_duplicates("data", keep="last").sort_values("data")
+
+
+def consultar_copom(caminho):
+    pedido = Request(
+        f"https://www.bcb.gov.br/api/servico/sitebcb/copom/{caminho}",
+        headers={"User-Agent": "laboratorio-macro"},
+    )
+    with urlopen(pedido, timeout=20) as retorno:
+        return json.load(retorno)["conteudo"]
+
+
+@st.cache_data(ttl=3600)
+def ultima_ata():
+    # Pega a reunião mais recente e separa o texto da ata em trechos
+    reunioes = consultar_copom("atas?quantidade=5")
+    numero = max(reuniao["nroReuniao"] for reuniao in reunioes)
+    texto = consultar_copom(f"atas_detalhes?nro_reuniao={numero}")[0]["textoAta"]
+    texto = re.sub(r"(?i)</p>|</div>|</li>|<br\s*/?>", "\n", texto)
+    texto = html.unescape(re.sub(r"<[^>]+>", " ", texto))
+    trechos = [" ".join(linha.split()) for linha in texto.split("\n")]
+    trechos = [trecho for trecho in trechos if len(trecho) > 80]
+    if not trechos:
+        raise ValueError("a ata veio sem texto")
+    return numero, trechos
+
+
+def palavras(texto):
+    sem_acento = unicodedata.normalize("NFKD", texto.lower()).encode("ascii", "ignore").decode()
+    return set(re.findall(r"[a-z]{4,}", sem_acento))
+
+
+def buscar_trechos(pergunta, trechos, quantidade=5):
+    # Busca simples: pontua cada trecho pelas palavras em comum com a pergunta
+    procuradas = palavras(pergunta + " decisao juros inflacao")
+    ordem = sorted(range(len(trechos)), key=lambda i: len(procuradas & palavras(trechos[i])), reverse=True)
+    return [(i + 1, trechos[i]) for i in sorted(ordem[:quantidade])]
 
 
 def calcular_juro_real(selic, inflacao):
@@ -109,10 +150,21 @@ st.subheader("Pergunte ao assistente")
 st.caption("Conteúdo educativo, não é recomendação de investimento. A IA pode errar. Não informe dados pessoais.")
 
 with st.form("assistente"):
-    pergunta = st.text_input("Sua pergunta sobre Selic, IPCA, dólar ou juro real", max_chars=300)
+    pergunta = st.text_input("Sua pergunta sobre Selic, IPCA, dólar, juro real ou a última ata do Copom", max_chars=300)
     enviar = st.form_submit_button("Perguntar")
 
 if enviar and pergunta:
+    trechos_usados = []
+    texto_ata = "Ata do Copom indisponível no momento."
+    try:
+        numero_ata, todos_trechos = ultima_ata()
+        trechos_usados = buscar_trechos(pergunta, todos_trechos)
+        texto_ata = f"Trechos da ata da reunião {numero_ata} do Copom:\n" + "\n".join(
+            f"[{n}] {trecho}" for n, trecho in trechos_usados
+        )
+    except Exception as erro:
+        st.warning(f"Não consegui ler a ata do Copom. Motivo: {erro}")
+
     try:
         contexto = f"""
         Meta Selic: {selic_hoje}% ao ano.
@@ -124,7 +176,9 @@ if enviar and pergunta:
         instrucoes = (
             "Você é um assistente de educação econômica. Responda em português simples e curto. "
             "Para números, use somente os dados fornecidos. Se não souber, diga que não sabe. "
-            "Não recomende investimentos. Dados: " + contexto
+            "Não recomende investimentos. "
+            "Ao explicar decisões do Copom, use somente os trechos da ata e cite o número, como [3]. "
+            "Se os trechos não responderem, diga isso. Dados: " + contexto + texto_ata
         )
         cliente = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
         with st.spinner("Pensando..."):
@@ -134,5 +188,9 @@ if enviar and pergunta:
                 config=types.GenerateContentConfig(system_instruction=instrucoes),
             )
         st.write(resposta.text)
+        if trechos_usados:
+            with st.expander(f"Ver trechos consultados da ata {numero_ata}"):
+                for n, trecho in trechos_usados:
+                    st.write(f"[{n}] {trecho}")
     except Exception:
         st.error("O assistente não conseguiu responder agora. Tente novamente em instantes.")
