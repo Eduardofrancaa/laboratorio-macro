@@ -349,13 +349,22 @@ with aba_graficos:
                 dados = dados[dados["data"] >= pd.Timestamp(date.today() - timedelta(days=365 * anos))]
         except Exception:
             st.error("Não consegui buscar o histórico agora. Tente novamente em instantes.")
+        if dados is not None and len(dados) > 1:
+            # Controle de datas: funciona como zoom também no celular
+            primeiro, ultimo_dia = dados["data"].iloc[0].date(), dados["data"].iloc[-1].date()
+            inicio, fim = st.slider(
+                "Arraste as pontas para ampliar um intervalo",
+                min_value=primeiro, max_value=ultimo_dia, value=(primeiro, ultimo_dia),
+                format="DD/MM/YYYY", key=f"intervalo-{escolha}-{periodo}",
+            )
+            dados = dados[dados["data"].between(pd.Timestamp(inicio), pd.Timestamp(fim))]
         if dados is not None and not dados.empty:
             st.altair_chart(grafico_historico(dados, escolha), width="stretch")
             st.caption(
                 f"De {dados['data'].iloc[0]:%m/%Y} a {dados['data'].iloc[-1]:%m/%Y}. "
                 "Passe o mouse sobre a linha para ver cada valor."
             )
-        st.caption("Para ampliar, role o mouse sobre o gráfico e arraste. Clique duas vezes para voltar.")
+        st.caption("No computador, você também pode rolar o mouse sobre o gráfico (clique duas vezes para voltar).")
 
 with aba_juro:
     st.write("Simule cenários alterando os valores abaixo.")
@@ -387,6 +396,12 @@ with aba_plano:
     guardado = col3.number_input("Quanto você já tem guardado (R$)", min_value=0.0, value=1000.0, step=100.0)
     meta = col4.number_input("Quanto você quer juntar (R$)", min_value=0.0, value=10000.0, step=500.0)
 
+    st.write("**Em quanto tempo você quer bater a meta?**")
+    col_anos, col_meses = st.columns(2)
+    prazo_anos = col_anos.number_input("Anos", min_value=0, max_value=50, value=1, step=1)
+    prazo_meses = col_meses.number_input("Meses", min_value=0, max_value=11, value=0, step=1)
+    prazo_desejado = max(int(prazo_anos) * 12 + int(prazo_meses), 1)
+
     investe = st.checkbox("Meu dinheiro vai ficar investido (contar o rendimento)", value=True)
     if investe:
         col5, col6 = st.columns(2)
@@ -406,6 +421,16 @@ with aba_plano:
     sobra = renda - gastos
 
     st.subheader("Seu resultado")
+    necessario = aporte_necessario(guardado, meta, prazo_desejado, ganho_real)
+    falta = max(necessario - sobra, 0.0)
+    frase = f"Para chegar a **{reais(meta)}** em **{prazo(prazo_desejado)}**, guarde cerca de **{reais(necessario)} por mês**."
+    if falta > 0:
+        frase += f" São **{reais(falta)} a mais** do que sobra hoje."
+    else:
+        frase += " O que sobra hoje já é suficiente."
+    st.info(frase.replace("$", "\\$"))
+
+    st.write("**No ritmo de hoje:**")
     with st.container():
         st.metric("Sobra por mês", reais(sobra))
         st.caption("É o que você ganha menos o que gasta.")
@@ -440,17 +465,6 @@ with aba_plano:
         st.caption(f"{tipo} Passe o mouse sobre um ponto para ver quanto você teria naquele mês.")
 
     st.divider()
-    st.subheader("Quer chegar lá antes?")
-    prazo_desejado = int(st.number_input("Em quantos meses você quer bater a meta?", min_value=1, max_value=600, value=12))
-    necessario = aporte_necessario(guardado, meta, prazo_desejado, ganho_real)
-    falta = max(necessario - sobra, 0.0)
-    frase = f"Para chegar a **{reais(meta)}** em **{prazo(prazo_desejado)}**, guarde cerca de **{reais(necessario)} por mês**."
-    if falta > 0:
-        frase += f" São **{reais(falta)} a mais** do que sobra hoje."
-    else:
-        frase += " O que sobra hoje já é suficiente."
-    st.info(frase.replace("$", "\\$"))
-
     st.markdown("**Pergunte à IA sobre sua meta**")
     with st.form("assistente_plano"):
         pergunta_plano = st.text_input(
@@ -466,7 +480,7 @@ with aba_plano:
         instrucoes_plano = (
             "Você é um assistente de educação financeira. Responda em português simples, curto e em tópicos. "
             "Use somente os números fornecidos e não faça novas contas: se a pergunta exigir outro prazo, "
-            "peça para a pessoa mudar o campo de meses. Sugira formas gerais de reduzir gastos ou aumentar renda. "
+            "peça para a pessoa mudar os campos de anos e meses em Seu objetivo. Sugira formas gerais de reduzir gastos ou aumentar renda. "
             "Não recomende investimentos, produtos ou instituições e não prometa resultados. "
             f"Dados: renda mensal {reais(renda)}; gastos {reais(gastos)}; sobra {reais(sobra)}; "
             f"já guardado {reais(guardado)}; meta {reais(meta)}; "
