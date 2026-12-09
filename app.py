@@ -1,9 +1,8 @@
-import json
 from datetime import date, timedelta
-from urllib.request import Request, urlopen
 
 import pandas as pd
 import streamlit as st
+import yfinance as yf
 from google import genai
 from google.genai import types
 
@@ -35,37 +34,15 @@ def historico_selic():
     return dados.groupby(dados["data"].dt.year)["valor"].last().to_dict()
 
 
-def consultar_cambio(caminho):
-    cabecalhos = {"User-Agent": "laboratorio-macro"}
-    chave = st.secrets.get("AWESOMEAPI_KEY")
-    if chave:
-        cabecalhos["x-api-key"] = chave
-    pedido = Request(f"https://economia.awesomeapi.com.br/json/{caminho}", headers=cabecalhos)
-    with urlopen(pedido, timeout=15) as retorno:
-        return json.load(retorno)
-
-
-@st.cache_data(ttl=300)
-def dolar_agora():
-    cotacao = consultar_cambio("last/USD-BRL")["USDBRL"]
-    return float(cotacao["bid"]), cotacao["create_date"]
-
-
-@st.cache_data(ttl=3600)
+@st.cache_data(ttl=900)
 def historico_dolar():
-    hoje = date.today()
-    linhas = []
-    for ano in range(5):
-        fim = hoje - timedelta(days=365 * ano)
-        inicio = fim - timedelta(days=364)
-        linhas += consultar_cambio(
-            f"daily/USD-BRL/360?start_date={inicio:%Y%m%d}&end_date={fim:%Y%m%d}"
-        )
-    dados = pd.DataFrame(linhas)
-    horario = pd.to_datetime(dados["timestamp"].astype(int), unit="s") - pd.Timedelta(hours=3)
-    dados["data"] = horario.dt.normalize()
-    dados["valor"] = dados["bid"].astype(float)
-    return dados[["data", "valor"]].drop_duplicates("data").sort_values("data")
+    historico = yf.Ticker("BRL=X").history(period="5y")
+    if historico.empty:
+        raise ValueError("o Yahoo Finance não retornou dados")
+    dados = pd.DataFrame(
+        {"data": historico.index.tz_localize(None).normalize(), "valor": historico["Close"].values}
+    )
+    return dados.dropna().drop_duplicates("data", keep="last").sort_values("data")
 
 
 def calcular_juro_real(selic, inflacao):
@@ -79,18 +56,19 @@ dados_dolar = None
 texto_dolar = "Cotação do dólar comercial indisponível no momento."
 
 try:
-    valor_dolar, hora_dolar = dolar_agora()
-    st.metric("Dólar comercial (compra)", f"R$ {valor_dolar:.2f}")
-    st.caption(f"Cotação de {hora_dolar}. Fonte: AwesomeAPI")
-    texto_dolar = f"Dólar comercial hoje (compra): R$ {valor_dolar:.2f}, cotação de {hora_dolar}."
-
-    # O último ponto do gráfico usa a mesma cotação mostrada no topo
-    ponto = pd.DataFrame({"data": [pd.to_datetime(hora_dolar).normalize()], "valor": [valor_dolar]})
-    dados_dolar = pd.concat([historico_dolar(), ponto]).drop_duplicates("data", keep="last")
+    dados_dolar = historico_dolar()
+    valor_dolar = float(dados_dolar["valor"].iloc[-1])
+    dia_dolar = dados_dolar["data"].iloc[-1]
+    st.metric("Dólar comercial", f"R$ {valor_dolar:.2f}")
+    st.caption(f"Cotação mais recente disponível, de {dia_dolar:%d/%m/%Y}. Fonte: Yahoo Finance")
     por_ano = dados_dolar.groupby(dados_dolar["data"].dt.year)["valor"].last().round(2).to_dict()
-    texto_dolar += f" Dólar comercial no fim de cada ano (no ano atual, o mais recente): {por_ano}."
+    texto_dolar = (
+        f"Dólar comercial: R$ {valor_dolar:.2f} em {dia_dolar:%d/%m/%Y}. "
+        f"No fim de cada ano (no ano atual, o mais recente): {por_ano}."
+    )
 except Exception as erro:
-    st.warning(f"Parte dos dados do dólar comercial está indisponível no momento. Motivo: {erro}")
+    dados_dolar = None
+    st.warning(f"Dólar comercial indisponível no momento. Motivo: {erro}")
 
 escolha = st.selectbox("Escolha o indicador", OPCOES)
 anos = st.radio("Período do gráfico (anos)", [1, 3, 5], index=2, horizontal=True)
@@ -119,7 +97,7 @@ inflacao = st.number_input("IPCA acumulado em 12 meses (%)", value=ipca_12m)
 st.metric("Juro real", f"{calcular_juro_real(selic, inflacao):.2f}%")
 
 st.caption(
-    "Fontes: Banco Central (Selic e IPCA, este calculado pelo IBGE) e AwesomeAPI (dólar). "
+    "Fontes: Banco Central (Selic e IPCA, este calculado pelo IBGE) e Yahoo Finance (dólar). "
     "Elaboração: Eduardo França"
 )
 
