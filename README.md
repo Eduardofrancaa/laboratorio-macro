@@ -19,3 +19,6 @@ Python, pandas, matplotlib e Streamlit
 
 ## Autor
 Eduardo França, estudante de Ciências Econômicas na UFF
+## Limitações
+- O dólar vem do Yahoo Finance (biblioteca não oficial yfinance) e pode diferir de outras fontes, como o Google.
+- A inteligência artificial pode errar. O conteúdo é educativo e não é recomendação de investimento.
