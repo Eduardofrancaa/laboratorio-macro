@@ -140,6 +140,14 @@ def grafico_meta(saldos):
     return base.mark_line() + ponto
 
 
+def aporte_necessario(inicial, meta, meses, taxa_real_anual):
+    # Quanto guardar por mês para chegar à meta no prazo desejado
+    taxa = (1 + taxa_real_anual / 100) ** (1 / 12) - 1
+    fator = (1 + taxa) ** meses
+    soma_aportes = meses if abs(taxa) < 1e-12 else (fator - 1) / taxa
+    return max((meta - inicial * fator) / soma_aportes, 0.0)
+
+
 # Interface
 st.set_page_config(page_title="Laboratório Macro", page_icon="📊", layout="centered")
 
@@ -223,7 +231,7 @@ with aba_plano:
     )
     st.caption(
         "Os números já preenchidos são só exemplos: troque pelos que quiser. "
-        "Este projeto não salva o que você digita nem envia esses valores para a IA."
+        "Este projeto não salva o que você digita. Os valores só vão para a IA se você usar a pergunta no fim da página."
     )
 
     st.subheader("1️⃣ Seu mês")
@@ -244,8 +252,8 @@ with aba_plano:
             help="Começa igual à Selic. Sua aplicação pode render menos.",
         )
         inflacao_esperada = col6.number_input(
-            "Quanto os preços devem subir por ano (%)", min_value=0.0, value=ipca_12m,
-            help="Começa igual ao IPCA dos últimos 12 meses.",
+            "Inflação esperada por ano - IPCA (%)", min_value=0.0, value=ipca_12m,
+            help="Quanto os preços devem subir no ano. Começa igual ao IPCA dos últimos 12 meses.",
         )
         ganho_real = calcular_juro_real(rendimento, inflacao_esperada)
     else:
@@ -287,6 +295,54 @@ with aba_plano:
         st.altair_chart(grafico_meta(saldos), width="stretch")
         tipo = "Com rendimento, em dinheiro de hoje." if investe else "Sem rendimento e sem inflação."
         st.caption(f"{tipo} Passe o mouse sobre um ponto para ver quanto você teria naquele mês.")
+
+    st.divider()
+    st.subheader("4️⃣ Quer chegar lá antes?")
+    prazo_desejado = int(st.number_input("Em quantos meses você quer bater a meta?", min_value=1, max_value=600, value=12))
+    necessario = aporte_necessario(guardado, meta, prazo_desejado, ganho_real)
+    falta = max(necessario - sobra, 0.0)
+    frase = f"Para chegar a **{reais(meta)}** em **{prazo(prazo_desejado)}**, guarde cerca de **{reais(necessario)} por mês**."
+    if falta > 0:
+        frase += f" São **{reais(falta)} a mais** do que sobra hoje."
+    else:
+        frase += " O que sobra hoje já é suficiente."
+    st.info(frase.replace("$", "\\$"))
+
+    st.markdown("**🤖 Pergunte à IA sobre sua meta**")
+    with st.form("assistente_plano"):
+        pergunta_plano = st.text_input(
+            "Sua pergunta", max_chars=300, placeholder="Como posso bater minha meta em 1 ano?"
+        )
+        st.caption(
+            "Ao clicar no botão, sua pergunta e os valores da simulação são enviados ao Google Gemini, "
+            "que no plano gratuito pode usá-los para melhorar seus produtos. Não escreva dados pessoais."
+        )
+        enviar_plano = st.form_submit_button("Enviar para a IA")
+
+    if enviar_plano and pergunta_plano:
+        instrucoes_plano = (
+            "Você é um assistente de educação financeira. Responda em português simples, curto e em tópicos. "
+            "Use somente os números fornecidos e não faça novas contas: se a pergunta exigir outro prazo, "
+            "peça para a pessoa mudar o campo de meses. Sugira formas gerais de reduzir gastos ou aumentar renda. "
+            "Não recomende investimentos, produtos ou instituições e não prometa resultados. "
+            f"Dados: renda mensal {reais(renda)}; gastos {reais(gastos)}; sobra {reais(sobra)}; "
+            f"já guardado {reais(guardado)}; meta {reais(meta)}; "
+            f"rendimento acima da inflação considerado {ganho_real:.2f}% ao ano; "
+            f"prazo no ritmo atual: {prazo(meses) if meses is not None and sobra >= 0 else 'sem previsão'}; "
+            f"para bater em {prazo(prazo_desejado)} é preciso guardar {reais(necessario)} por mês, "
+            f"ou seja, {reais(falta)} a mais."
+        )
+        try:
+            cliente = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
+            with st.spinner("Pensando..."):
+                resposta_plano = cliente.models.generate_content(
+                    model="gemini-3.5-flash-lite",
+                    contents=pergunta_plano,
+                    config=types.GenerateContentConfig(system_instruction=instrucoes_plano),
+                )
+            st.write(resposta_plano.text.replace("$", "\\$"))
+        except Exception:
+            st.error("O assistente não conseguiu responder agora. Tente novamente em instantes.")
 
     st.caption(
         "Simulação educativa: supõe que toda a sobra é guardada e que os valores e taxas não mudam. "
