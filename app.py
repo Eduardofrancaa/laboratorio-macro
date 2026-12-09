@@ -5,6 +5,7 @@ import unicodedata
 from datetime import date, timedelta
 from urllib.request import Request, urlopen
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 import yfinance as yf
@@ -118,6 +119,21 @@ def prazo(meses):
     return " e ".join(partes) or "0 meses"
 
 
+def grafico_meta(saldos):
+    evolucao = pd.DataFrame({"Mês": range(len(saldos)), "Patrimônio": saldos})
+    evolucao["Valor"] = evolucao["Patrimônio"].apply(reais)
+    eixo_reais = alt.Axis(labelExpr="'R$ ' + replace(format(datum.value, ',.0f'), /,/g, '.')")
+    return (
+        alt.Chart(evolucao)
+        .mark_line(point=True)
+        .encode(
+            x=alt.X("Mês:Q", title="Meses a partir de hoje", axis=alt.Axis(tickMinStep=1, format="d")),
+            y=alt.Y("Patrimônio:Q", title="Quanto você teria", axis=eixo_reais, scale=alt.Scale(zero=True)),
+            tooltip=[alt.Tooltip("Mês:Q", title="Mês"), alt.Tooltip("Valor:N", title="Você teria")],
+        )
+    )
+
+
 # Interface
 st.set_page_config(page_title="Laboratório Macro", page_icon="📊", layout="centered")
 
@@ -214,18 +230,23 @@ with aba_plano:
     guardado = col3.number_input("Quanto você já tem guardado (R$)", min_value=0.0, value=1000.0, step=100.0)
     meta = col4.number_input("Quanto você quer juntar (R$)", min_value=0.0, value=10000.0, step=500.0)
 
-    with st.expander("⚙️ Opções avançadas: rendimento e inflação"):
-        rendimento = st.number_input(
+    investe = st.checkbox("📈 Meu dinheiro vai ficar investido (contar o rendimento)", value=False)
+    if investe:
+        col5, col6 = st.columns(2)
+        rendimento = col5.number_input(
             "Quanto seu dinheiro rende por ano (%)", min_value=0.0, value=selic_hoje,
             help="Começa igual à Selic. Sua aplicação pode render menos.",
         )
-        inflacao_esperada = st.number_input(
+        inflacao_esperada = col6.number_input(
             "Quanto os preços devem subir por ano (%)", min_value=0.0, value=ipca_12m,
             help="Começa igual ao IPCA dos últimos 12 meses.",
         )
+        ganho_real = calcular_juro_real(rendimento, inflacao_esperada)
+    else:
+        ganho_real = 0.0
+        st.caption("Conta simples: soma o que você já tem com o que sobra a cada mês, sem rendimento e sem inflação.")
 
     sobra = renda - gastos
-    ganho_real = calcular_juro_real(rendimento, inflacao_esperada)
 
     st.subheader("3️⃣ Seu resultado")
     with st.container(border=True):
@@ -235,9 +256,10 @@ with aba_plano:
         cobre = f"{guardado / gastos:.1f}".replace(".", ",") + " meses" if gastos > 0 else "-"
         st.metric("Se a renda parasse, o guardado pagaria", cobre)
         st.caption("Quantos meses de gastos você já tem de reserva.")
-    with st.container(border=True):
-        st.metric("Rendimento acima da inflação", f"{br(ganho_real)}% ao ano")
-        st.caption("É o quanto seu poder de compra cresce. Se for negativo, o dinheiro perde para os preços.")
+    if investe:
+        with st.container(border=True):
+            st.metric("Rendimento acima da inflação", f"{br(ganho_real)}% ao ano")
+            st.caption("É o quanto seu poder de compra cresce. Se for negativo, o dinheiro perde para os preços.")
 
     meses, saldos = simular_meta(guardado, sobra, ganho_real, meta)
     if guardado >= meta:
@@ -256,12 +278,13 @@ with aba_plano:
         )
         st.success(resumo.replace("$", "\\$"))
         st.write("**Como seu dinheiro cresce até a meta:**")
-        evolucao = pd.DataFrame({"Mês": range(len(saldos)), "Patrimônio": saldos})
-        st.line_chart(evolucao, x="Mês", y="Patrimônio", x_label="Meses a partir de hoje", y_label="Valor em R$ de hoje")
+        st.altair_chart(grafico_meta(saldos), width="stretch")
+        tipo = "Com rendimento, em dinheiro de hoje." if investe else "Sem rendimento e sem inflação."
+        st.caption(f"{tipo} Passe o mouse sobre um ponto para ver quanto você teria naquele mês.")
 
     st.caption(
-        "Simulação educativa em valores de hoje: supõe que a sobra é toda guardada, acompanha a inflação "
-        "e que as taxas não mudam. Não considera impostos nem taxas e não é recomendação de investimento."
+        "Simulação educativa: supõe que toda a sobra é guardada e que os valores e taxas não mudam. "
+        "Com rendimento, não considera impostos nem taxas. Não é recomendação de investimento."
     )
 
 # Assistente de IA
