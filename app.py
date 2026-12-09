@@ -130,14 +130,14 @@ def grafico_meta(saldos):
     # Linha contínua; o ponto só aparece onde o mouse está
     mouse = alt.selection_point(on="pointerover", nearest=True, fields=["Mês"], empty=False)
     ponto = (
-        base.mark_circle(size=90)
+        base.mark_circle(size=90, color="#1B4D89")
         .encode(
             opacity=alt.condition(mouse, alt.value(1), alt.value(0)),
             tooltip=[alt.Tooltip("Mês:Q", title="Mês"), alt.Tooltip("Valor:N", title="Você teria")],
         )
         .add_params(mouse)
     )
-    return base.mark_line() + ponto
+    return base.mark_line(color="#1B4D89", strokeWidth=2.5) + ponto
 
 
 def aporte_necessario(inicial, meta, meses, taxa_real_anual):
@@ -148,16 +148,59 @@ def aporte_necessario(inicial, meta, meses, taxa_real_anual):
     return max((meta - inicial * fator) / soma_aportes, 0.0)
 
 
+ESTILO = """
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+html, body, .stApp, .stApp p, .stApp label, .stApp input, .stApp button, .stApp h2, .stApp h3 {
+    font-family: 'Inter', sans-serif;
+}
+.block-container { max-width: 880px; padding-top: 3.5rem; }
+.topo {
+    background: linear-gradient(120deg, #0B1F3A 0%, #1B4D89 100%);
+    border-radius: 14px; padding: 28px 32px; margin-bottom: 18px;
+}
+.stApp .topo p.topo-titulo { color: #FFFFFF; font-size: 2rem; font-weight: 700; margin: 0; letter-spacing: -0.5px; }
+.stApp .topo p.topo-texto { color: #C9D8EC; font-size: 0.98rem; margin: 6px 0 0 0; }
+[data-testid="stMetric"] {
+    background: #FFFFFF; border: 1px solid #E3E8EF; border-top: 3px solid #1B4D89;
+    border-radius: 10px; padding: 14px 16px; box-shadow: 0 2px 8px rgba(11, 31, 58, 0.06);
+}
+[data-testid="stMetricLabel"] p { color: #5B6B82; font-size: 0.8rem; font-weight: 500; }
+[data-testid="stMetricValue"] { color: #0B1F3A; font-size: 1.5rem; font-weight: 700; }
+button[data-baseweb="tab"], button[role="tab"] { padding: 10px 14px; }
+button[role="tab"] p { font-weight: 600; }
+h2, h3 { color: #0B1F3A; letter-spacing: -0.3px; }
+.stApp h2 { font-size: 1.5rem; }
+.stApp h3 { font-size: 1.15rem; }
+[data-testid="stForm"] { border: 1px solid #E3E8EF; border-radius: 12px; background: #F8FAFC; }
+footer { visibility: hidden; }
+@media (max-width: 640px) {
+    .st-key-cartoes [data-testid="stHorizontalBlock"] { flex-direction: row; flex-wrap: wrap; gap: 0.6rem; }
+    .st-key-cartoes [data-testid="stColumn"] { min-width: calc(50% - 0.3rem) !important; flex: 1 1 calc(50% - 0.3rem) !important; width: auto !important; }
+    .stApp .topo p.topo-titulo { font-size: 1.6rem; }
+}
+</style>
+"""
+
+
 # Interface
-st.set_page_config(page_title="Laboratório Macro", page_icon="📊", layout="centered")
+st.set_page_config(page_title="Laboratório Macro", layout="centered")
+st.markdown(ESTILO, unsafe_allow_html=True)
 
 
 def br(numero):
     return f"{numero:.2f}".replace(".", ",")
 
 
-st.title("📊 Laboratório Macro")
-st.write("Indicadores da economia brasileira explicados de forma simples.")
+st.markdown(
+    """
+    <div class="topo">
+        <p class="topo-titulo">Laboratório Macro</p>
+        <p class="topo-texto">A economia brasileira em dados: indicadores, planejamento e inteligência artificial.</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
 try:
     selic_hoje = float(buscar_serie(432)["valor"].iloc[-1])
@@ -183,7 +226,7 @@ try:
 except Exception as erro:
     st.warning(f"Dólar comercial indisponível no momento. Motivo: {erro}")
 
-colunas = st.columns(4)
+colunas = st.container(key="cartoes").columns(4)
 cartoes = [
     ("Selic (ao ano)", f"{br(selic_hoje)}%"),
     ("IPCA 12 meses", f"{br(ipca_12m)}%"),
@@ -191,12 +234,12 @@ cartoes = [
     ("Dólar", card_dolar),
 ]
 for coluna, (nome, valor) in zip(colunas, cartoes):
-    with coluna.container(border=True):
+    with coluna:
         st.metric(nome, valor)
 st.caption("Valores mais recentes disponíveis." + data_dolar)
 
 aba_graficos, aba_juro, aba_plano, aba_assistente, aba_sobre = st.tabs(
-    ["📈 Gráficos", "🧮 Juro real", "💰 Meu planejamento", "🤖 Assistente", "ℹ️ Sobre"]
+    ["Gráficos", "Juro real", "Meu planejamento", "Assistente", "Sobre"]
 )
 
 with aba_graficos:
@@ -212,7 +255,7 @@ with aba_graficos:
     except Exception:
         st.error("Não consegui buscar o histórico agora. Tente novamente em instantes.")
     if dados is not None:
-        st.line_chart(dados, x="data", y="valor", x_label="Data", y_label=escolha)
+        st.line_chart(dados, x="data", y="valor", x_label="Data", y_label=escolha, color="#1B4D89")
 
 with aba_juro:
     st.write("Simule cenários alterando os valores abaixo.")
@@ -224,7 +267,7 @@ with aba_juro:
 
 # Meu planejamento
 with aba_plano:
-    st.header("💰 Em quanto tempo você alcança sua meta?")
+    st.header("Em quanto tempo você alcança sua meta?")
     st.write(
         "Informe quanto você **ganha**, **gasta** e já **guardou**. "
         "O site mostra quanto sobra por mês e quando você pode chegar ao valor que deseja."
@@ -234,17 +277,17 @@ with aba_plano:
         "Este projeto não salva o que você digita. Os valores só vão para a IA se você usar a pergunta no fim da página."
     )
 
-    st.subheader("1️⃣ Seu mês")
+    st.subheader("Seu mês")
     col1, col2 = st.columns(2)
     renda = col1.number_input("Quanto você ganha por mês (R$)", min_value=0.0, value=3000.0, step=100.0)
     gastos = col2.number_input("Quanto você gasta por mês (R$)", min_value=0.0, value=2000.0, step=100.0)
 
-    st.subheader("2️⃣ Seu objetivo")
+    st.subheader("Seu objetivo")
     col3, col4 = st.columns(2)
     guardado = col3.number_input("Quanto você já tem guardado (R$)", min_value=0.0, value=1000.0, step=100.0)
     meta = col4.number_input("Quanto você quer juntar (R$)", min_value=0.0, value=10000.0, step=500.0)
 
-    investe = st.checkbox("📈 Meu dinheiro vai ficar investido (contar o rendimento)", value=True)
+    investe = st.checkbox("Meu dinheiro vai ficar investido (contar o rendimento)", value=True)
     if investe:
         col5, col6 = st.columns(2)
         rendimento = col5.number_input(
@@ -262,32 +305,32 @@ with aba_plano:
 
     sobra = renda - gastos
 
-    st.subheader("3️⃣ Seu resultado")
-    with st.container(border=True):
+    st.subheader("Seu resultado")
+    with st.container():
         st.metric("Sobra por mês", reais(sobra))
         st.caption("É o que você ganha menos o que gasta.")
-    with st.container(border=True):
+    with st.container():
         cobre = f"{guardado / gastos:.1f}".replace(".", ",") + " meses" if gastos > 0 else "-"
         st.metric("Se a renda parasse, o guardado pagaria", cobre)
         st.caption("Quantos meses de gastos você já tem de reserva.")
     if investe:
-        with st.container(border=True):
+        with st.container():
             st.metric("Rendimento acima da inflação", f"{br(ganho_real)}% ao ano")
             st.caption("É o quanto seu poder de compra cresce. Se for negativo, o dinheiro perde para os preços.")
 
     meses, saldos = simular_meta(guardado, sobra, ganho_real, meta)
     if guardado >= meta:
-        st.success("🎉 **Você já tem o valor da sua meta.**")
+        st.success("**Você já tem o valor da sua meta.**")
     elif sobra < 0:
         st.warning(
-            "⚠️ **Você está gastando mais do que ganha.** "
+            "**Você está gastando mais do que ganha.** "
             "Antes de projetar a meta, veja quais gastos podem diminuir."
         )
     elif meses is None:
         st.info("Com esses valores, a meta **não é alcançada em 50 anos**. Tente guardar mais por mês.")
     else:
         resumo = (
-            f"🎯 Guardando **{reais(sobra)} por mês**, você chega a **{reais(meta)}** "
+            f"Guardando **{reais(sobra)} por mês**, você chega a **{reais(meta)}** "
             f"em **{prazo(meses)}**."
         )
         st.success(resumo.replace("$", "\\$"))
@@ -297,7 +340,7 @@ with aba_plano:
         st.caption(f"{tipo} Passe o mouse sobre um ponto para ver quanto você teria naquele mês.")
 
     st.divider()
-    st.subheader("4️⃣ Quer chegar lá antes?")
+    st.subheader("Quer chegar lá antes?")
     prazo_desejado = int(st.number_input("Em quantos meses você quer bater a meta?", min_value=1, max_value=600, value=12))
     necessario = aporte_necessario(guardado, meta, prazo_desejado, ganho_real)
     falta = max(necessario - sobra, 0.0)
@@ -308,7 +351,7 @@ with aba_plano:
         frase += " O que sobra hoje já é suficiente."
     st.info(frase.replace("$", "\\$"))
 
-    st.markdown("**🤖 Pergunte à IA sobre sua meta**")
+    st.markdown("**Pergunte à IA sobre sua meta**")
     with st.form("assistente_plano"):
         pergunta_plano = st.text_input(
             "Sua pergunta", max_chars=300, placeholder="Como posso bater minha meta em 1 ano?"
