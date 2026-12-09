@@ -40,7 +40,6 @@ st.title("Laboratório Macro")
 escolha = st.selectbox("Escolha o indicador", list(SERIES))
 anos = st.radio("Período do gráfico (anos)", [1, 3, 5], index=2, horizontal=True)
 try:
-   try:
     dados = buscar_serie(SERIES[escolha], anos)
     selic_hoje = float(buscar_serie(432)["valor"].iloc[-1])
     ipca_12m = float(buscar_serie(13522)["valor"].iloc[-1])
