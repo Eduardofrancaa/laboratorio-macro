@@ -187,10 +187,10 @@ if enviar and pergunta:
                 contents=pergunta,
                 config=types.GenerateContentConfig(system_instruction=instrucoes),
             )
-        st.write(resposta.text)
+        st.write(resposta.text.replace("$", "\\$"))
         if trechos_usados:
             with st.expander(f"Ver trechos consultados da ata {numero_ata}"):
                 for n, trecho in trechos_usados:
-                    st.write(f"[{n}] {trecho}")
+                    st.write(f"[{n}] {trecho}".replace("$", "\\$"))
     except Exception:
         st.error("O assistente não conseguiu responder agora. Tente novamente em instantes.")
