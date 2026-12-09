@@ -13,7 +13,8 @@ from google import genai
 from google.genai import types
 
 DOLAR = "Dólar comercial (R$)"
-OPCOES = ["IPCA mensal (%)", "Meta Selic (% ao ano)", DOLAR]
+ANUAL = "IPCA anual (%)"
+OPCOES = ["IPCA mensal (%)", ANUAL, "Meta Selic (% ao ano)", DOLAR]
 CODIGOS = {"IPCA mensal (%)": 433, "Meta Selic (% ao ano)": 432}
 
 
@@ -205,16 +206,13 @@ PERIODOS = {"1 ano": 1, "5 anos": 5, "10 anos": 10, "Histórico completo": None}
 def grafico_historico(dados, indicador):
     mensal = indicador.startswith("IPCA")
     dados = dados[["data", "valor"]]
-    if len(dados) > 1500:  # séries diárias longas: um ponto por semana
-        dados = dados.groupby(dados["data"].dt.to_period("W")).tail(1)
     dados = dados.copy()
     numero = dados["valor"].apply(lambda v: f"{v:.2f}".replace(".", ","))
     dados["texto"] = ("R$ " + numero) if indicador == DOLAR else (numero + "%")
     dados["quando"] = dados["data"].dt.strftime("%m/%Y" if mensal else "%d/%m/%Y")
 
-    curta = (dados["data"].iloc[-1] - dados["data"].iloc[0]).days <= 800
     base = alt.Chart(dados).encode(
-        x=alt.X("data:T", title=None, axis=alt.Axis(format="%m/%Y" if curta else "%Y", labelOverlap=True)),
+        x=alt.X("data:T", title=None, axis=alt.Axis(format="%m/%Y", labelOverlap=True, labelSeparation=8)),
         y=alt.Y(
             "valor:Q", title=indicador, scale=alt.Scale(zero=False),
             axis=alt.Axis(labelExpr="replace(format(datum.value, '~f'), '.', ',')"),
@@ -233,7 +231,34 @@ def grafico_historico(dados, indicador):
         )
         .add_params(mouse)
     )
-    return (linha + ponto).properties(height=360)
+    return (linha + ponto).properties(height=360).interactive(bind_y=False)
+
+
+def ipca_por_ano(mensal):
+    # Acumula os meses de cada ano com juros compostos
+    grupos = mensal.groupby(mensal["data"].dt.year)
+    anual = grupos["valor"].apply(lambda v: ((1 + v / 100).prod() - 1) * 100).round(2)
+    return pd.DataFrame(
+        {"ano": anual.index, "valor": anual.values, "ultimo_mes": grupos["data"].max().dt.month.values}
+    )
+
+
+def grafico_anual(anual):
+    anual = anual.copy()
+    anual["texto"] = anual["valor"].apply(lambda v: f"{v:.2f}".replace(".", ",") + "%")
+    anual["periodo"] = [
+        f"{a} (ano completo)" if m == 12 else f"{a} (até o mês {m:02d})"
+        for a, m in zip(anual["ano"], anual["ultimo_mes"])
+    ]
+    base = alt.Chart(anual).encode(
+        x=alt.X("ano:O", title=None),
+        y=alt.Y("valor:Q", title="IPCA acumulado no ano (%)"),
+        tooltip=[alt.Tooltip("periodo:N", title="Ano"), alt.Tooltip("texto:N", title="IPCA")],
+    )
+    barras = base.mark_bar(color="#1B4D89")
+    if len(anual) <= 12:  # poucos anos: escreve o valor em cima de cada barra
+        barras = barras + base.mark_text(dy=-8, color="#0B1F3A").encode(text="texto:N")
+    return barras.properties(height=360)
 
 
 # Interface
@@ -299,22 +324,38 @@ with aba_graficos:
     escolha = st.selectbox("Escolha o indicador", OPCOES)
     periodo = st.radio("Período do gráfico", list(PERIODOS), index=3, horizontal=True)
     anos = PERIODOS[periodo]
-    dados = None
-    try:
-        if escolha == DOLAR:
-            dados = dados_dolar
-        else:
-            dados = serie_completa(CODIGOS[escolha])
-        if dados is not None and anos:
-            dados = dados[dados["data"] >= pd.Timestamp(date.today() - timedelta(days=365 * anos))]
-    except Exception:
-        st.error("Não consegui buscar o histórico agora. Tente novamente em instantes.")
-    if dados is not None and not dados.empty:
-        st.altair_chart(grafico_historico(dados, escolha), width="stretch")
-        st.caption(
-            f"De {dados['data'].iloc[0]:%m/%Y} a {dados['data'].iloc[-1]:%m/%Y}. "
-            "Passe o mouse sobre a linha para ver cada valor."
-        )
+    if escolha == ANUAL:
+        try:
+            anual = ipca_por_ano(serie_completa(433))
+            if anos:
+                anual = anual[anual["ano"] >= date.today().year - anos]
+            st.altair_chart(grafico_anual(anual), width="stretch")
+            ultimo = anual.iloc[-1]
+            parcial = "" if ultimo["ultimo_mes"] == 12 else (
+                f" {ultimo['ano']:.0f} ainda está incompleto: soma até o mês {ultimo['ultimo_mes']:02.0f}, "
+                "por isso difere do IPCA de 12 meses."
+            )
+            st.caption("IPCA acumulado em cada ano, calculado a partir dos valores mensais." + parcial)
+        except Exception:
+            st.error("Não consegui buscar o histórico agora. Tente novamente em instantes.")
+    else:
+        dados = None
+        try:
+            if escolha == DOLAR:
+                dados = dados_dolar
+            else:
+                dados = serie_completa(CODIGOS[escolha])
+            if dados is not None and anos:
+                dados = dados[dados["data"] >= pd.Timestamp(date.today() - timedelta(days=365 * anos))]
+        except Exception:
+            st.error("Não consegui buscar o histórico agora. Tente novamente em instantes.")
+        if dados is not None and not dados.empty:
+            st.altair_chart(grafico_historico(dados, escolha), width="stretch")
+            st.caption(
+                f"De {dados['data'].iloc[0]:%m/%Y} a {dados['data'].iloc[-1]:%m/%Y}. "
+                "Passe o mouse sobre a linha para ver cada valor."
+            )
+        st.caption("Para ampliar, role o mouse sobre o gráfico e arraste. Clique duas vezes para voltar.")
 
 with aba_juro:
     st.write("Simule cenários alterando os valores abaixo.")
@@ -473,7 +514,10 @@ with aba_assistente:
             st.warning(f"Não consegui ler a ata do Copom. Motivo: {erro}")
 
         try:
+            anual_ia = ipca_por_ano(serie_completa(433)).tail(6)
+            ipca_anos = {int(a): float(v) for a, v in zip(anual_ia["ano"], anual_ia["valor"])}
             contexto = f"""
+            IPCA acumulado em cada ano (o ano atual está incompleto): {ipca_anos}.
             Meta Selic: {selic_hoje}% ao ano.
             Meta Selic no fim de cada ano (no ano atual, a mais recente): {historico_selic()}.
             IPCA acumulado em 12 meses (último disponível): {ipca_12m}%.
