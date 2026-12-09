@@ -103,6 +103,21 @@ def simular_meta(inicial, aporte, taxa_real_anual, meta, limite_meses=600):
     return meses, saldos
 
 
+def reais(valor):
+    texto = f"{abs(valor):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return ("-" if valor < 0 else "") + "R$ " + texto
+
+
+def prazo(meses):
+    anos, resto = divmod(meses, 12)
+    partes = []
+    if anos:
+        partes.append(f"{anos} ano" + ("s" if anos > 1 else ""))
+    if resto:
+        partes.append(f"{resto} " + ("meses" if resto > 1 else "mês"))
+    return " e ".join(partes) or "0 meses"
+
+
 # Interface
 st.set_page_config(page_title="Laboratório Macro", page_icon="📊", layout="centered")
 
@@ -179,42 +194,74 @@ with aba_juro:
 
 # Meu planejamento
 with aba_plano:
-    st.write("Simule seu planejamento. Os valores iniciais são exemplos.")
-    st.caption("Este projeto não salva o que você digita nem envia esses valores para a IA.")
+    st.header("💰 Em quanto tempo você alcança sua meta?")
+    st.write(
+        "Informe quanto você **ganha**, **gasta** e já **guardou**. "
+        "O site mostra quanto sobra por mês e quando você pode chegar ao valor que deseja."
+    )
+    st.caption(
+        "Os números já preenchidos são só exemplos: troque pelos que quiser. "
+        "Este projeto não salva o que você digita nem envia esses valores para a IA."
+    )
+
+    st.subheader("1️⃣ Seu mês")
     col1, col2 = st.columns(2)
-    renda = col1.number_input("Renda mensal (R$)", min_value=0.0, value=3000.0, step=100.0)
-    gastos = col2.number_input("Gastos mensais (R$)", min_value=0.0, value=2000.0, step=100.0)
-    guardado = col1.number_input("Já tenho guardado (R$)", min_value=0.0, value=1000.0, step=100.0)
-    meta = col2.number_input("Minha meta (R$)", min_value=0.0, value=10000.0, step=500.0)
-    rendimento = col1.number_input("Rendimento esperado (% ao ano)", min_value=0.0, value=selic_hoje)
-    inflacao_esperada = col2.number_input("Inflação esperada (% ao ano)", min_value=0.0, value=ipca_12m)
+    renda = col1.number_input("Quanto você ganha por mês (R$)", min_value=0.0, value=3000.0, step=100.0)
+    gastos = col2.number_input("Quanto você gasta por mês (R$)", min_value=0.0, value=2000.0, step=100.0)
+
+    st.subheader("2️⃣ Seu objetivo")
+    col3, col4 = st.columns(2)
+    guardado = col3.number_input("Quanto você já tem guardado (R$)", min_value=0.0, value=1000.0, step=100.0)
+    meta = col4.number_input("Quanto você quer juntar (R$)", min_value=0.0, value=10000.0, step=500.0)
+
+    with st.expander("⚙️ Opções avançadas: rendimento e inflação"):
+        rendimento = st.number_input(
+            "Quanto seu dinheiro rende por ano (%)", min_value=0.0, value=selic_hoje,
+            help="Começa igual à Selic. Sua aplicação pode render menos.",
+        )
+        inflacao_esperada = st.number_input(
+            "Quanto os preços devem subir por ano (%)", min_value=0.0, value=ipca_12m,
+            help="Começa igual ao IPCA dos últimos 12 meses.",
+        )
 
     sobra = renda - gastos
     ganho_real = calcular_juro_real(rendimento, inflacao_esperada)
 
-    res1, res2, res3 = st.columns(3)
-    res1.metric("Sobra por mês", f"R$ {br(sobra)}")
-    res2.metric("Reserva cobre", f"{guardado / gastos:.1f} meses".replace(".", ",") if gastos > 0 else "-")
-    res3.metric("Ganho real ao ano", f"{br(ganho_real)}%")
-
-    if sobra < 0:
-        st.warning("Os gastos estão maiores que a renda. A simulação considera que a diferença sai do que está guardado.")
+    st.subheader("3️⃣ Seu resultado")
+    with st.container(border=True):
+        st.metric("Sobra por mês", reais(sobra))
+        st.caption("É o que você ganha menos o que gasta.")
+    with st.container(border=True):
+        cobre = f"{guardado / gastos:.1f}".replace(".", ",") + " meses" if gastos > 0 else "-"
+        st.metric("Se a renda parasse, o guardado pagaria", cobre)
+        st.caption("Quantos meses de gastos você já tem de reserva.")
+    with st.container(border=True):
+        st.metric("Rendimento acima da inflação", f"{br(ganho_real)}% ao ano")
+        st.caption("É o quanto seu poder de compra cresce. Se for negativo, o dinheiro perde para os preços.")
 
     meses, saldos = simular_meta(guardado, sobra, ganho_real, meta)
-    if sobra < 0 and guardado < meta:
-        st.info("Com gastos acima da renda, a meta não é projetada. Reveja os gastos primeiro.")
+    if guardado >= meta:
+        st.success("🎉 **Você já tem o valor da sua meta.**")
+    elif sobra < 0:
+        st.warning(
+            "⚠️ **Você está gastando mais do que ganha.** "
+            "Antes de projetar a meta, veja quais gastos podem diminuir."
+        )
     elif meses is None:
-        st.info("Com esses valores, a meta não é alcançada em 50 anos.")
+        st.info("Com esses valores, a meta **não é alcançada em 50 anos**. Tente guardar mais por mês.")
     else:
-        anos_meta = f"{meses / 12:.1f}".replace(".", ",")
-        st.success(f"Meta alcançada em {meses} meses (cerca de {anos_meta} anos).")
-        if meses > 0:
-            evolucao = pd.DataFrame({"Mês": range(len(saldos)), "Patrimônio": saldos})
-            st.line_chart(evolucao, x="Mês", y="Patrimônio", y_label="R$ de hoje")
+        resumo = (
+            f"🎯 Guardando **{reais(sobra)} por mês**, você chega a **{reais(meta)}** "
+            f"em **{prazo(meses)}**."
+        )
+        st.success(resumo.replace("$", "\\$"))
+        st.write("**Como seu dinheiro cresce até a meta:**")
+        evolucao = pd.DataFrame({"Mês": range(len(saldos)), "Patrimônio": saldos})
+        st.line_chart(evolucao, x="Mês", y="Patrimônio", x_label="Meses a partir de hoje", y_label="Valor em R$ de hoje")
 
     st.caption(
-        "Simulação educativa em valores de hoje, supondo taxas constantes e aportes corrigidos pela inflação. "
-        "Não considera impostos nem taxas e não é recomendação de investimento."
+        "Simulação educativa em valores de hoje: supõe que a sobra é toda guardada, acompanha a inflação "
+        "e que as taxas não mudam. Não considera impostos nem taxas e não é recomendação de investimento."
     )
 
 # Assistente de IA
