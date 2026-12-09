@@ -36,10 +36,11 @@ def historico_selic():
 
 
 def consultar_cambio(caminho):
-    pedido = Request(
-        f"https://economia.awesomeapi.com.br/json/{caminho}",
-        headers={"User-Agent": "laboratorio-macro"},
-    )
+    cabecalhos = {"User-Agent": "laboratorio-macro"}
+    chave = st.secrets.get("AWESOMEAPI_KEY")
+    if chave:
+        cabecalhos["x-api-key"] = chave
+    pedido = Request(f"https://economia.awesomeapi.com.br/json/{caminho}", headers=cabecalhos)
     with urlopen(pedido, timeout=15) as retorno:
         return json.load(retorno)
 
@@ -88,8 +89,8 @@ try:
     dados_dolar = pd.concat([historico_dolar(), ponto]).drop_duplicates("data", keep="last")
     por_ano = dados_dolar.groupby(dados_dolar["data"].dt.year)["valor"].last().round(2).to_dict()
     texto_dolar += f" Dólar comercial no fim de cada ano (no ano atual, o mais recente): {por_ano}."
-except Exception:
-    st.warning("Parte dos dados do dólar comercial está indisponível no momento.")
+except Exception as erro:
+    st.warning(f"Parte dos dados do dólar comercial está indisponível no momento. Motivo: {erro}")
 
 escolha = st.selectbox("Escolha o indicador", OPCOES)
 anos = st.radio("Período do gráfico (anos)", [1, 3, 5], index=2, horizontal=True)
