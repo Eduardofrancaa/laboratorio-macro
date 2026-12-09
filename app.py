@@ -1,11 +1,15 @@
+import json
 from datetime import date, timedelta
+from urllib.request import Request, urlopen
 
 import pandas as pd
 import streamlit as st
 from google import genai
 from google.genai import types
 
-SERIES = {"IPCA mensal (%)": 433, "Meta Selic (% ao ano)": 432, "Dólar (R$)": 1}
+DOLAR = "Dólar comercial (R$)"
+OPCOES = ["IPCA mensal (%)", "Meta Selic (% ao ano)", DOLAR]
+CODIGOS = {"IPCA mensal (%)": 433, "Meta Selic (% ao ano)": 432}
 
 
 def consultar_bc(codigo, inicio, fim):
@@ -31,23 +35,81 @@ def historico_selic():
     return dados.groupby(dados["data"].dt.year)["valor"].last().to_dict()
 
 
+def consultar_cambio(caminho):
+    pedido = Request(
+        f"https://economia.awesomeapi.com.br/json/{caminho}",
+        headers={"User-Agent": "laboratorio-macro"},
+    )
+    with urlopen(pedido, timeout=15) as retorno:
+        return json.load(retorno)
+
+
+@st.cache_data(ttl=300)
+def dolar_agora():
+    cotacao = consultar_cambio("last/USD-BRL")["USDBRL"]
+    return float(cotacao["bid"]), cotacao["create_date"]
+
+
+@st.cache_data(ttl=3600)
+def historico_dolar():
+    hoje = date.today()
+    linhas = []
+    for ano in range(5):
+        fim = hoje - timedelta(days=365 * ano)
+        inicio = fim - timedelta(days=364)
+        linhas += consultar_cambio(
+            f"daily/USD-BRL/360?start_date={inicio:%Y%m%d}&end_date={fim:%Y%m%d}"
+        )
+    dados = pd.DataFrame(linhas)
+    horario = pd.to_datetime(dados["timestamp"].astype(int), unit="s") - pd.Timedelta(hours=3)
+    dados["data"] = horario.dt.normalize()
+    dados["valor"] = dados["bid"].astype(float)
+    return dados[["data", "valor"]].drop_duplicates("data").sort_values("data")
+
+
 def calcular_juro_real(selic, inflacao):
     return ((1 + selic / 100) / (1 + inflacao / 100) - 1) * 100
 
 
 # Indicadores
 st.title("Laboratório Macro")
-escolha = st.selectbox("Escolha o indicador", list(SERIES))
-anos = st.radio("Período do gráfico (anos)", [1, 3, 5], index=2, horizontal=True)
+
+dados_dolar = None
+texto_dolar = "Cotação do dólar comercial indisponível no momento."
+
 try:
-    dados = buscar_serie(SERIES[escolha], anos)
+    valor_dolar, hora_dolar = dolar_agora()
+    st.metric("Dólar comercial (compra)", f"R$ {valor_dolar:.2f}")
+    st.caption(f"Cotação de {hora_dolar}. Fonte: AwesomeAPI")
+    texto_dolar = f"Dólar comercial hoje (compra): R$ {valor_dolar:.2f}, cotação de {hora_dolar}."
+
+    # O último ponto do gráfico usa a mesma cotação mostrada no topo
+    ponto = pd.DataFrame({"data": [pd.to_datetime(hora_dolar).normalize()], "valor": [valor_dolar]})
+    dados_dolar = pd.concat([historico_dolar(), ponto]).drop_duplicates("data", keep="last")
+    por_ano = dados_dolar.groupby(dados_dolar["data"].dt.year)["valor"].last().round(2).to_dict()
+    texto_dolar += f" Dólar comercial no fim de cada ano (no ano atual, o mais recente): {por_ano}."
+except Exception:
+    st.warning("Parte dos dados do dólar comercial está indisponível no momento.")
+
+escolha = st.selectbox("Escolha o indicador", OPCOES)
+anos = st.radio("Período do gráfico (anos)", [1, 3, 5], index=2, horizontal=True)
+
+try:
     selic_hoje = float(buscar_serie(432)["valor"].iloc[-1])
     ipca_12m = float(buscar_serie(13522)["valor"].iloc[-1])
+    if escolha != DOLAR:
+        dados = buscar_serie(CODIGOS[escolha], anos)
+    elif dados_dolar is not None:
+        corte = pd.Timestamp(date.today() - timedelta(days=365 * anos))
+        dados = dados_dolar[dados_dolar["data"] >= corte]
+    else:
+        dados = None
 except Exception:
     st.error("Não consegui buscar os dados no Banco Central. Tente novamente em instantes.")
     st.stop()
 
-st.line_chart(dados, x="data", y="valor", x_label="Data", y_label=escolha)
+if dados is not None:
+    st.line_chart(dados, x="data", y="valor", x_label="Data", y_label=escolha)
 
 # Juro real
 st.subheader("Juro real aproximado")
@@ -55,7 +117,10 @@ selic = st.number_input("Selic (% ao ano)", value=selic_hoje)
 inflacao = st.number_input("IPCA acumulado em 12 meses (%)", value=ipca_12m)
 st.metric("Juro real", f"{calcular_juro_real(selic, inflacao):.2f}%")
 
-st.caption("Fonte: Banco Central (IPCA calculado pelo IBGE). Elaboração: Eduardo França")
+st.caption(
+    "Fontes: Banco Central (Selic e IPCA, este calculado pelo IBGE) e AwesomeAPI (dólar). "
+    "Elaboração: Eduardo França"
+)
 
 # Assistente de IA
 st.subheader("Pergunte ao assistente")
@@ -67,13 +132,12 @@ with st.form("assistente"):
 
 if enviar and pergunta:
     try:
-        dolar = buscar_serie(1).iloc[-1]
         contexto = f"""
         Meta Selic: {selic_hoje}% ao ano.
         Meta Selic no fim de cada ano (no ano atual, a mais recente): {historico_selic()}.
         IPCA acumulado em 12 meses (último disponível): {ipca_12m}%.
         Juro real calculado: {calcular_juro_real(selic_hoje, ipca_12m):.2f}%.
-        Dólar venda: R$ {dolar["valor"]} em {dolar["data"]:%d/%m/%Y}.
+        {texto_dolar}
         """
         instrucoes = (
             "Você é um assistente de educação econômica. Responda em português simples e curto. "
